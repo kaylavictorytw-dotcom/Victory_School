@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#1f2125" />
+<title>產品型錄</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: #1f2125;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  #app { height: 100vh; height: 100dvh; }
+
+  /* 閱讀區 */
+  #stage {
+    touch-action: none;
+    background: radial-gradient(ellipse at center, #3b3e44 0%, #2a2c31 55%, #1f2125 100%);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #stage.is-zoomed { cursor: grab; }
+  #stage.is-zoomed.is-dragging { cursor: grabbing; }
+  #track.animate { transition: transform .38s cubic-bezier(.22,.61,.36,1); }
+
+  /* 型錄頁面 */
+  .page-img {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    background: #fff;
+    transform-origin: center center;
+    box-shadow: 0 12px 40px rgba(0,0,0,.45), 0 2px 8px rgba(0,0,0,.3);
+    -webkit-user-drag: none;
+    user-select: none;
+    opacity: 0;
+    transition: opacity .3s ease;
+  }
+  .page-img.loaded { opacity: 1; }
+  .page-img.animate { transition: opacity .3s ease, transform .28s cubic-bezier(.22,.61,.36,1); }
+
+  /* 載入中 */
+  .spinner {
+    width: 34px; height: 34px; border-radius: 9999px;
+    border: 3px solid rgba(255,255,255,.15); border-top-color: rgba(255,255,255,.7);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 縮圖列 */
+  #thumbWrap { transition: max-height .3s ease; }
+  .thumbs-scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; }
+  .thumbs-scroll::-webkit-scrollbar { height: 6px; }
+  .thumbs-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,.25); border-radius: 3px; }
+  .thumb { opacity: .55; transition: opacity .2s, transform .2s; }
+  .thumb:hover { opacity: .9; }
+  .thumb.is-active { opacity: 1; }
+  .thumb.is-active .thumb-frame { outline: 2px solid #60a5fa; outline-offset: 2px; }
+
+  .nav-btn.is-hidden { opacity: 0; pointer-events: none; }
+  #hint { transition: opacity .5s ease; }
+</style>
+</head>
+<body class="text-neutral-200">
+
+<div id="app" class="flex flex-col">
+
+  <!-- ===== 上方工具列 ===== -->
+  <header class="relative z-30 h-12 sm:h-14 shrink-0 flex items-center justify-between gap-2 px-2 sm:px-4 bg-neutral-900/90 border-b border-white/5">
+    <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+      <div id="catalogTitle" class="hidden md:block text-sm font-semibold text-white truncate max-w-[14rem] pr-2 mr-1 border-r border-white/10"></div>
+      <div class="text-sm whitespace-nowrap tabular-nums">
+        第 <span id="curPage" class="font-semibold text-white">1</span> / <span id="totalPages">1</span> 頁
+      </div>
+      <select id="pageSelect" aria-label="跳至頁面"
+        class="min-w-0 max-w-[8.5rem] sm:max-w-[15rem] truncate bg-neutral-800 text-neutral-100 text-sm rounded-md pl-2 pr-7 py-1 border border-white/10 focus:outline-none focus:ring-2 focus:ring-blue-400/60"></select>
+    </div>
+
+    <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+      <!-- 縮放控制 -->
+      <div class="flex items-center rounded-md bg-neutral-800 border border-white/10">
+        <button id="zoomOutBtn" class="hidden sm:flex w-8 h-8 items-center justify-center hover:bg-white/10 rounded-l-md" title="縮小 (−)" aria-label="縮小">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M5 12h14"/></svg>
+        </button>
+        <button id="zoomToggleBtn" class="h-8 px-2 flex items-center gap-1 hover:bg-white/10 text-xs tabular-nums" title="放大檢視（或雙擊頁面）" aria-label="放大檢視">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5M11 8v6M8 11h6" id="zoomIconPlus"/></svg>
+          <span id="zoomLabel" class="hidden sm:inline w-9 text-center">100%</span>
+        </button>
+        <button id="zoomInBtn" class="hidden sm:flex w-8 h-8 items-center justify-center hover:bg-white/10 rounded-r-md" title="放大 (+)" aria-label="放大">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+
+      <!-- 下載 / 聯絡 -->
+      <div class="relative" id="actionWrap">
+        <button id="actionBtn" class="h-8 px-3 rounded-md bg-blue-500 hover:bg-blue-400 text-white text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>
+          <span id="actionLabel">下載 / 聯絡</span>
+        </button>
+        <div id="actionMenu" class="hidden absolute right-0 mt-2 w-52 rounded-lg bg-neutral-800 border border-white/10 shadow-2xl py-1 text-sm"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===== 閱讀區 ===== -->
+  <main id="stage" class="relative flex-1 overflow-hidden">
+    <div id="track" class="flex h-full w-full"></div>
+
+    <button id="prevBtn" class="nav-btn absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-10 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-black/35 hover:bg-black/60 backdrop-blur text-white flex items-center justify-center transition" aria-label="上一頁">
+      <svg class="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <button id="nextBtn" class="nav-btn absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-10 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-black/35 hover:bg-black/60 backdrop-blur text-white flex items-center justify-center transition" aria-label="下一頁">
+      <svg class="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+    </button>
+
+    <!-- 放大中提示 -->
+    <button id="zoomPill" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur text-white text-xs items-center gap-2 shadow-lg">
+      <span>放大檢視中 <span id="zoomPillPct" class="tabular-nums">250%</span></span>
+      <span class="px-2 py-0.5 rounded-full bg-white/20">還原</span>
+    </button>
+
+    <!-- 首次操作提示 -->
+    <div id="hint" class="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2 z-10 px-4 py-2 rounded-full bg-black/60 backdrop-blur text-white text-xs sm:text-sm whitespace-nowrap opacity-0">
+      左右滑動翻頁 · 雙擊放大看細節
+    </div>
+  </main>
+
+  <!-- ===== 底部縮圖列 ===== -->
+  <footer class="relative z-20 shrink-0 bg-neutral-900/95 border-t border-white/5">
+    <button id="thumbToggle" class="absolute -top-7 left-1/2 -translate-x-1/2 h-7 px-3 rounded-t-lg bg-neutral-900/95 border border-b-0 border-white/10 text-xs text-neutral-300 hover:text-white flex items-center gap-1" aria-expanded="true">
+      <span>縮圖</span>
+      <svg id="thumbChevron" class="w-3.5 h-3.5 transition-transform" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <div id="thumbWrap" class="overflow-hidden" style="max-height:124px">
+      <div id="thumbs" class="thumbs-scroll flex gap-2.5 overflow-x-auto px-3 py-3"></div>
+    </div>
+  </footer>
+</div>
+
+<script>
+/* =====================================================================
+ *  型錄資料（只要改這裡）
+ *  ---------------------------------------------------------------------
+ *  src   ：圖片路徑。把型錄圖片放進 images 資料夾，依序命名即可。
+ *  title ：頁面標題，會顯示在頁碼下拉選單。
+ *  thumb ：（選填）縮圖用的小圖路徑；不填就直接用 src。
+ *
+ *  ※ 找不到圖片時會自動顯示 placehold.co 的佔位圖（見 CONFIG.placeholderWhenMissing），
+ *    所以現在直接打開也能看到 5 頁範例。
+ *  ※ 為了放大後規格小字清楚，建議每張圖寬度 1600–2400px（JPG 品質 80–85 或 WebP）。
+ * ===================================================================== */
+const catalogPages = [
+  { src: './images/page-01.jpg', title: '封面' },
+  { src: './images/page-02.jpg', title: '經典彩色橡膠槓片' },
+  { src: './images/page-03.jpg', title: '奧林匹克槓鈴' },
+  { src: './images/page-04.jpg', title: '六角啞鈴' },
+  { src: './images/page-05.jpg', title: '聯絡資訊' },
+];
+
+/* 其他設定 */
+const CONFIG = {
+  catalogTitle: '2026 產品型錄',            // 左上角標題與瀏覽器分頁標題
+  // 「下載 / 聯絡」按鈕的選項：只留一個時，按鈕會直接連過去；全部刪除則隱藏按鈕
+  actions: [
+    { label: '下載完整型錄（PDF）', href: './catalog.pdf', download: true },
+    { label: '聯絡我們', href: 'mailto:service@example.com' },
+    // { label: 'LINE 官方帳號', href: 'https://lin.ee/xxxxxxx' },
+  ],
+  placeholderWhenMissing: true,             // 圖片載不到時顯示佔位圖（正式上線可改 false）
+  placeholderSize: '800x1130',
+  maxZoom: 4,                               // 最大放大倍率
+  doubleTapZoom: 2.5,                       // 雙擊 / 放大按鈕的倍率
+};
+
+/* ===================================================================== */
+
+const $ = (s) => document.querySelector(s);
+const stage = $('#stage'), track = $('#track');
+const prevBtn = $('#prevBtn'), nextBtn = $('#nextBtn');
+const pageSelect = $('#pageSelect'), curPageEl = $('#curPage');
+const thumbsEl = $('#thumbs');
+const total = catalogPages.length;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+let index = 0;
+const imgs = [], thumbBtns = [];
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
+
+function placeholderFor(i) {
+  const n = String(i + 1).padStart(2, '0');
+  return `https://placehold.co/${CONFIG.placeholderSize}/ffffff/475569?text=Page+${n}`;
+}
+function attachFallback(img, i) {
+  img.addEventListener('error', () => {
+    if (CONFIG.placeholderWhenMissing && !img.dataset.fallback) {
+      img.dataset.fallback = '1';
+      img.src = placeholderFor(i);
+    }
+  });
+}
+
+/* ---------- 建立頁面、選單、縮圖 ---------- */
+document.title = CONFIG.catalogTitle;
+$('#catalogTitle').textContent = CONFIG.catalogTitle;
+$('#totalPages').textContent = total;
+
+catalogPages.forEach((p, i) => {
+  // 主頁面
+  const slide = document.createElement('div');
+  slide.className = 'relative h-full w-full shrink-0 flex items-center justify-center p-3 sm:p-6';
+  const spin = document.createElement('div');
+  spin.className = 'spinner absolute';
+  const img = document.createElement('img');
+  img.className = 'page-img relative';
+  img.alt = p.title || `第 ${i + 1} 頁`;
+  img.draggable = false;
+  img.decoding = 'async';
+  img.dataset.src = p.src;
+  img.addEventListener('load', () => { img.classList.add('loaded'); spin.remove(); });
+  attachFallback(img, i);
+  slide.append(spin, img);
+  track.appendChild(slide);
+  imgs.push(img);
+
+  // 頁碼選單
+  const opt = document.createElement('option');
+  opt.value = i;
+  opt.textContent = `${i + 1}. ${p.title || ''}`;
+  pageSelect.appendChild(opt);
+
+  // 縮圖
+  const btn = document.createElement('button');
+  btn.className = 'thumb shrink-0 flex flex-col items-center gap-1 focus:outline-none';
+  btn.setAttribute('aria-label', `跳至第 ${i + 1} 頁：${p.title || ''}`);
+  btn.innerHTML = `
+    <span class="thumb-frame block w-12 sm:w-14 aspect-[800/1130] bg-white rounded-sm overflow-hidden shadow">
+      <img class="w-full h-full object-cover" loading="lazy" decoding="async" draggable="false" alt="">
+    </span>
+    <span class="text-[11px] leading-none text-neutral-400 tabular-nums">${i + 1}</span>`;
+  const timg = btn.querySelector('img');
+  attachFallback(timg, i);
+  timg.src = p.thumb || p.src;
+  btn.addEventListener('click', () => goTo(i));
+  thumbsEl.appendChild(btn);
+  thumbBtns.push(btn);
+});
+
+function loadAround(i) {
+  [i, i + 1, i - 1, i + 2].forEach((j) => {
+    const img = imgs[j];
+    if (img && !img.getAttribute('src')) img.src = img.dataset.src;
+  });
+}
+
+/* ---------- 翻頁 ---------- */
+function setTrack(offsetPx = 0) {
+  track.style.transform = `translate3d(calc(${-index * 100}% + ${offsetPx}px),0,0)`;
+}
+function snapTrack() { track.classList.add('animate'); setTrack(0); }
+
+function goTo(i, animate = true) {
+  i = clamp(i, 0, total - 1);
+  if (i !== index) resetZoom(false);
+  index = i;
+  track.classList.toggle('animate', animate);
+  setTrack(0);
+  loadAround(index);
+  updateUI();
+}
+
+function updateUI() {
+  curPageEl.textContent = index + 1;
+  pageSelect.value = index;
+  prevBtn.classList.toggle('is-hidden', index === 0);
+  nextBtn.classList.toggle('is-hidden', index === total - 1);
+  thumbBtns.forEach((b, i) => b.classList.toggle('is-active', i === index));
+  const t = thumbBtns[index];
+  if (t) {
+    const left = t.offsetLeft - thumbsEl.clientWidth / 2 + t.offsetWidth / 2;
+    thumbsEl.scrollTo({ left, behavior: 'smooth' });
+  }
+  try { history.replaceState(null, '', `#p=${index + 1}`); } catch (e) {}
+}
+
+prevBtn.addEventListener('click', () => goTo(index - 1));
+nextBtn.addEventListener('click', () => goTo(index + 1));
+pageSelect.addEventListener('change', () => { goTo(+pageSelect.value); pageSelect.blur(); });
+
+/* ---------- 縮放 ---------- */
+let scale = 1, tx = 0, ty = 0;
+const curImg = () => imgs[index];
+function stageCenter() {
+  const r = stage.getBoundingClientRect();
+  return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height };
+}
+function clampPan() {
+  const img = curImg(), { w, h } = stageCenter();
+  const mx = Math.max(0, (img.offsetWidth * scale - w) / 2);
+  const my = Math.max(0, (img.offsetHeight * scale - h) / 2);
+  tx = clamp(tx, -mx, mx);
+  ty = clamp(ty, -my, my);
+}
+function applyZoom(animate) {
+  const img = curImg();
+  img.classList.toggle('animate', !!animate);
+  img.style.transform = scale === 1 && tx === 0 && ty === 0 ? '' : `translate(${tx}px, ${ty}px) scale(${scale})`;
+  const zoomed = scale > 1.01;
+  stage.classList.toggle('is-zoomed', zoomed);
+  $('#zoomLabel').textContent = Math.round(scale * 100) + '%';
+  $('#zoomPillPct').textContent = Math.round(scale * 100) + '%';
+  $('#zoomPill').classList.toggle('hidden', !zoomed);
+  $('#zoomPill').classList.toggle('flex', zoomed);
+  $('#zoomIconPlus').setAttribute('d', zoomed ? 'M20 20l-3.5-3.5M8 11h6' : 'M20 20l-3.5-3.5M11 8v6M8 11h6');
+}
+function zoomTo(newScale, clientX, clientY, animate = true) {
+  const { cx, cy } = stageCenter();
+  if (clientX == null) { clientX = cx; clientY = cy; }
+  newScale = clamp(newScale, 1, CONFIG.maxZoom);
+  const px = (clientX - cx - tx) / scale, py = (clientY - cy - ty) / scale;
+  tx = clientX - cx - newScale * px;
+  ty = clientY - cy - newScale * py;
+  scale = newScale;
+  if (scale <= 1.01) { scale = 1; tx = 0; ty = 0; }
+  clampPan();
+  applyZoom(animate);
+}
+function resetZoom(animate = true) { scale = 1; tx = 0; ty = 0; applyZoom(animate); }
+
+$('#zoomToggleBtn').addEventListener('click', () => scale > 1.01 ? resetZoom() : zoomTo(CONFIG.doubleTapZoom));
+$('#zoomInBtn').addEventListener('click', () => zoomTo(scale * 1.5));
+$('#zoomOutBtn').addEventListener('click', () => zoomTo(scale / 1.5));
+$('#zoomPill').addEventListener('click', () => resetZoom());
+
+/* ---------- 觸控 / 滑鼠手勢（滑動翻頁、點擊左右半邊、雙擊放大、雙指縮放、拖曳平移） ---------- */
+const pointers = new Map();
+let g = null;               // 目前手勢
+let lastTap = null, tapTimer = null;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+function startSingle(x, y) {
+  g = { type: scale > 1.01 ? 'pan' : 'swipe', x0: x, y0: y, t0: performance.now(), tx0: tx, ty0: ty, moved: false, dx: 0 };
+  if (g.type === 'swipe') track.classList.remove('animate');
+  else curImg().classList.remove('animate');
+}
+function startPinch() {
+  const [a, b] = [...pointers.values()];
+  if (g && g.type === 'swipe') snapTrack();
+  clearTimeout(tapTimer); lastTap = null;
+  const { cx, cy } = stageCenter();
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  curImg().classList.remove('animate');
+  g = { type: 'pinch', d0: dist(a, b) || 1, s0: scale, px: (mid.x - cx - tx) / scale, py: (mid.y - cy - ty) / scale, moved: true };
+}
+
+stage.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button')) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1) startSingle(e.clientX, e.clientY);
+  else if (pointers.size === 2) startPinch();
+  stage.classList.add('is-dragging');
+});
+
+stage.addEventListener('pointermove', (e) => {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!g) return;
+
+  if (g.type === 'pinch' && pointers.size >= 2) {
+    const [a, b] = [...pointers.values()];
+    const { cx, cy } = stageCenter();
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    scale = clamp(g.s0 * dist(a, b) / g.d0, 1, CONFIG.maxZoom);
+    tx = mid.x - cx - scale * g.px;
+    ty = mid.y - cy - scale * g.py;
+    clampPan(); applyZoom(false);
+    return;
+  }
+  const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+  if (g.type === 'swipe') {
+    if (!g.moved && Math.hypot(dx, dy) > 8) g.moved = true;
+    if (g.moved) {
+      g.dx = dx;
+      const atEdge = (index === 0 && dx > 0) || (index === total - 1 && dx < 0);
+      setTrack(atEdge ? dx * 0.3 : dx);
+    }
+  } else if (g.type === 'pan') {
+    if (!g.moved && Math.hypot(dx, dy) > 4) g.moved = true;
+    tx = g.tx0 + dx; ty = g.ty0 + dy;
+    clampPan(); applyZoom(false);
+  }
+});
+
+function endPointer(e) {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.delete(e.pointerId);
+
+  if (g && g.type === 'pinch') {
+    if (pointers.size === 1) {               // 放開一指 → 改為平移
+      const p = [...pointers.values()][0];
+      startSingle(p.x, p.y); g.moved = true;
+    } else if (pointers.size === 0) {
+      if (scale < 1.05) resetZoom(true);
+      g = null; stage.classList.remove('is-dragging');
+    }
+    return;
+  }
+  if (pointers.size > 0 || !g) return;
+  stage.classList.remove('is-dragging');
+
+  const dt = Math.max(1, performance.now() - g.t0);
+  const isUp = e.type === 'pointerup';
+  if (g.type === 'swipe') {
+    if (g.moved) {
+      const v = g.dx / dt, w = stage.clientWidth;
+      if ((g.dx < -w * 0.15 || v < -0.45) && index < total - 1) goTo(index + 1);
+      else if ((g.dx > w * 0.15 || v > 0.45) && index > 0) goTo(index - 1);
+      else snapTrack();
+    } else if (isUp) handleTap(e.clientX, e.clientY);
+  } else if (g.type === 'pan' && !g.moved && isUp) {
+    handleTap(e.clientX, e.clientY);
+  }
+  g = null;
+}
+stage.addEventListener('pointerup', endPointer);
+stage.addEventListener('pointercancel', endPointer);
+
+function handleTap(x, y) {
+  const now = performance.now();
+  if (lastTap && now - lastTap.t < 300 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) {
+    clearTimeout(tapTimer); lastTap = null;            // 雙擊 → 放大 / 還原
+    if (scale > 1.01) resetZoom(true);
+    else zoomTo(CONFIG.doubleTapZoom, x, y, true);
+    return;
+  }
+  lastTap = { t: now, x, y };
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => {                         // 單擊 → 左半邊上一頁、右半邊下一頁
+    lastTap = null;
+    if (scale > 1.01) return;
+    const { cx } = stageCenter();
+    goTo(x < cx ? index - 1 : index + 1);
+  }, 260);
+}
+
+// 滾輪：Ctrl/⌘ + 滾輪（或觸控板捏合）縮放；放大中滾動 = 平移
+stage.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    zoomTo(scale * Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY, false);
+  } else if (scale > 1.01) {
+    e.preventDefault();
+    tx -= e.deltaX; ty -= e.deltaY;
+    clampPan(); applyZoom(false);
+  }
+}, { passive: false });
+
+// 阻止 iOS Safari 對整個網頁做縮放（我們自己處理頁面縮放）
+['gesturestart', 'gesturechange'].forEach((t) => document.addEventListener(t, (e) => e.preventDefault()));
+
+/* ---------- 鍵盤 ---------- */
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches('select, input, textarea')) return;
+  switch (e.key) {
+    case 'ArrowLeft': case 'PageUp': goTo(index - 1); break;
+    case 'ArrowRight': case 'PageDown': goTo(index + 1); break;
+    case 'Home': goTo(0); break;
+    case 'End': goTo(total - 1); break;
+    case '+': case '=': zoomTo(scale * 1.5); break;
+    case '-': case '_': zoomTo(scale / 1.5); break;
+    case 'Escape': resetZoom(); closeMenu(); break;
+    default: return;
+  }
+  e.preventDefault();
+});
+
+/* ---------- 下載 / 聯絡按鈕 ---------- */
+const actionBtn = $('#actionBtn'), actionMenu = $('#actionMenu');
+function closeMenu() { actionMenu.classList.add('hidden'); }
+(function setupActions() {
+  const list = CONFIG.actions || [];
+  if (!list.length) { $('#actionWrap').remove(); return; }
+  const makeLink = (a, cls) => {
+    const el = document.createElement('a');
+    el.href = a.href; el.className = cls; el.textContent = a.label;
+    if (a.download) el.setAttribute('download', '');
+    if (/^https?:/.test(a.href)) { el.target = '_blank'; el.rel = 'noopener'; }
+    return el;
+  };
+  if (list.length === 1) {
+    $('#actionLabel').textContent = list[0].label;
+    actionBtn.addEventListener('click', () => makeLink(list[0], '').click());
+    return;
+  }
+  list.forEach((a) => actionMenu.appendChild(makeLink(a, 'block px-4 py-2.5 hover:bg-white/10 text-neutral-100')));
+  actionBtn.addEventListener('click', (e) => { e.stopPropagation(); actionMenu.classList.toggle('hidden'); });
+  document.addEventListener('click', (e) => { if (!e.target.closest('#actionWrap')) closeMenu(); });
+})();
+
+/* ---------- 縮圖列收合 ---------- */
+const thumbWrap = $('#thumbWrap'), thumbToggle = $('#thumbToggle');
+function setThumbs(open, save = true) {
+  thumbWrap.style.maxHeight = open ? '124px' : '0px';
+  $('#thumbChevron').style.transform = open ? '' : 'rotate(180deg)';
+  thumbToggle.setAttribute('aria-expanded', open);
+  if (save) store.set('flipbook-thumbs', open ? '1' : '0');
+}
+thumbToggle.addEventListener('click', () => setThumbs(thumbToggle.getAttribute('aria-expanded') !== 'true'));
+const savedThumbs = store.get('flipbook-thumbs');
+setThumbs(savedThumbs != null ? savedThumbs === '1' : window.innerWidth >= 640, false); // 手機預設收合
+
+/* ---------- 視窗大小改變 ---------- */
+new ResizeObserver(() => {
+  track.classList.remove('animate');
+  setTrack(0);
+  if (scale > 1.01) { clampPan(); applyZoom(false); }
+}).observe(stage);
+
+/* ---------- 初始化 ---------- */
+const m = location.hash.match(/p=(\d+)/);
+goTo(m ? +m[1] - 1 : 0, false);
+
+if (!store.get('flipbook-hint')) {
+  const hint = $('#hint');
+  setTimeout(() => (hint.style.opacity = '1'), 600);
+  setTimeout(() => (hint.style.opacity = '0'), 4200);
+  store.set('flipbook-hint', '1');
+}
+</script>
+</body>
+</html>
