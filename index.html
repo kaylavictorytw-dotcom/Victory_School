@@ -148,12 +148,6 @@ const catalogPages = [
 /* 其他設定 */
 const CONFIG = {
   catalogTitle: 'VICTORY 2026 產品型錄',
-  // 「下載 / 聯絡」按鈕選項：只留一個時按鈕會直接連過去；全部刪除則隱藏按鈕。
-  // 沒有上傳 catalog.pdf 的話，請刪除下載那一行。
-  actions: [
-    { label: '下載完整型錄（PDF）', href: './catalog.pdf', download: true },
-    { label: '聯絡我們', href: 'mailto:service@example.com' },
-  ],
   placeholderWhenMissing: false,
   placeholderSize: '800x1130',
   maxZoom: 4,
@@ -191,14 +185,6 @@ const CONFIG = {
         </button>
       </div>
 
-      <!-- 下載 / 聯絡 -->
-      <div class="relative" id="actionWrap">
-        <button id="actionBtn" class="h-8 px-3 rounded-md bg-blue-500 hover:bg-blue-400 text-white text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>
-          <span id="actionLabel">下載 / 聯絡</span>
-        </button>
-        <div id="actionMenu" class="hidden absolute right-0 mt-2 w-52 rounded-lg bg-neutral-800 border border-white/10 shadow-2xl py-1 text-sm"></div>
-      </div>
     </div>
   </header>
 
@@ -613,34 +599,11 @@ document.addEventListener('keydown', (e) => {
     case 'End': goTo(total - 1); break;
     case '+': case '=': zoomTo(scale * 1.5); break;
     case '-': case '_': zoomTo(scale / 1.5); break;
-    case 'Escape': resetZoom(); closeMenu(); break;
+    case 'Escape': resetZoom(); break;
     default: return;
   }
   e.preventDefault();
 });
-
-/* ---------- 下載 / 聯絡按鈕 ---------- */
-const actionBtn = $('#actionBtn'), actionMenu = $('#actionMenu');
-function closeMenu() { actionMenu.classList.add('hidden'); }
-(function setupActions() {
-  const list = CONFIG.actions || [];
-  if (!list.length) { $('#actionWrap').remove(); return; }
-  const makeLink = (a, cls) => {
-    const el = document.createElement('a');
-    el.href = a.href; el.className = cls; el.textContent = a.label;
-    if (a.download) el.setAttribute('download', '');
-    if (/^https?:/.test(a.href)) { el.target = '_blank'; el.rel = 'noopener'; }
-    return el;
-  };
-  if (list.length === 1) {
-    $('#actionLabel').textContent = list[0].label;
-    actionBtn.addEventListener('click', () => makeLink(list[0], '').click());
-    return;
-  }
-  list.forEach((a) => actionMenu.appendChild(makeLink(a, 'block px-4 py-2.5 hover:bg-white/10 text-neutral-100')));
-  actionBtn.addEventListener('click', (e) => { e.stopPropagation(); actionMenu.classList.toggle('hidden'); });
-  document.addEventListener('click', (e) => { if (!e.target.closest('#actionWrap')) closeMenu(); });
-})();
 
 /* ---------- 縮圖列收合 ---------- */
 const thumbWrap = $('#thumbWrap'), thumbToggle = $('#thumbToggle');
